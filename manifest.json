@@ -1,0 +1,7 @@
+{
+  "type": "plugin",
+  "runner": "node",
+  "owner": "w3woody",
+  "name": "fs-access",
+  "revision": 1
+}

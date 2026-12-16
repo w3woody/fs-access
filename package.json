@@ -1,0 +1,32 @@
+{
+  "name": "lms-plugin-fs-access",
+  "version": "1.0.0",
+  "description": "File read/write/edit/search tools scoped to configured allowed roots — as an LM Studio plugin and as a stand-alone stdio MCP server (Goose, MCP Inspector, …). Line-based chunked reads and line-range edits for arbitrarily large files.",
+  "main": "dist/index.js",
+  "bin": {
+    "fs-access": "dist/mcp/bin.js"
+  },
+  "files": [
+    "dist",
+    "manifest.json",
+    "README.md",
+    "LICENSE.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepare": "npm run build",
+    "prepack": "npm run build",
+    "dev": "lms dev",
+    "push": "lms push"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@lmstudio/sdk": "^1.5.0",
+    "@types/node": "^20.14.8",
+    "typescript": "^6.0.3"
+  }
+}
