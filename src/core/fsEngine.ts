@@ -1,16 +1,18 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   renameSync,
   rmdirSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 
 import {
   assertScopedPath,
@@ -122,6 +124,13 @@ function textToLines(text: string): string[] {
 function clipLine(content: string, maxLineChars: number): string {
   if (content.length <= maxLineChars) return content;
   return content.slice(0, maxLineChars) + `… [+${content.length - maxLineChars} chars]`;
+}
+
+/** Permission bits (mode & 0o777) as an rwx string, e.g. "rw-r--r--". */
+function modeString(mode: number): string {
+  const rwx = (bits: number): string =>
+    `${bits & 4 ? "r" : "-"}${bits & 2 ? "w" : "-"}${bits & 1 ? "x" : "-"}`;
+  return rwx((mode >> 6) & 7) + rwx((mode >> 3) & 7) + rwx(mode & 7);
 }
 
 export function createFsEngine(config: ResolvedConfig): FsEngine {
@@ -323,6 +332,52 @@ export function createFsEngine(config: ResolvedConfig): FsEngine {
     return truncateResult(sections.join("\n"), config.maxResultChars);
   }
 
+  /**
+   * Filesystem metadata for one path. The path arrives already canonical
+   * (the roots guard resolves symlinks before scoping), so the symlink
+   * branch is belt-and-braces: it reports the link target when a canonical
+   * path is nonetheless a link.
+   */
+  function opStat(args: Record<string, unknown>): string {
+    const path = strArg(args, "path");
+    if (path === null) throw new Error("Missing required argument 'path'.");
+    const abs = scope(path);
+    let st;
+    try {
+      st = lstatSync(abs);
+    } catch {
+      throw new Error(`No such file or directory: '${abs}'.`);
+    }
+    const kind = st.isSymbolicLink()
+      ? "symlink"
+      : st.isDirectory()
+        ? "directory"
+        : st.isFile()
+          ? "file"
+          : "other";
+    const mode = st.mode & 0o777;
+    const lines = [
+      `[stat: ${abs}]`,
+      `type: ${kind}`,
+      `size: ${humanBytes(st.size)} (${st.size} bytes)`,
+      `mode: 0o${mode.toString(8).padStart(3, "0")} (${modeString(mode)})`,
+      `modified: ${st.mtime.toISOString()}`,
+      `accessed: ${st.atime.toISOString()}`,
+      `created: ${st.birthtime.toISOString()}`,
+    ];
+    if (st.isDirectory()) {
+      lines.push(`entries: ${readdirSync(abs).length}`);
+    }
+    if (st.isSymbolicLink()) {
+      try {
+        lines.splice(2, 0, `points to: ${readlinkSync(abs)}`);
+      } catch {
+        /* best effort — the link target is informational */
+      }
+    }
+    return truncateResult(lines.join("\n"), config.maxResultChars);
+  }
+
   function opWriteFile(args: Record<string, unknown>): string {
     const path = strArg(args, "path");
     if (path === null) throw new Error("Missing required argument 'path'.");
@@ -454,6 +509,49 @@ export function createFsEngine(config: ResolvedConfig): FsEngine {
     return truncateResult(body ? `${head}\n${body}` : head, config.maxResultChars);
   }
 
+  /**
+   * Append text to a text file (creating it when missing). The appended text
+   * follows edit_file's newText convention: a trailing newline is a block
+   * terminator, CR endings are stripped, and the file's dominant EOL is
+   * re-applied. The result always ends with a trailing newline (a file that
+   * lacked one gets the separator it was missing). Existing files go through
+   * readTextFileChecked — the same size cap, binary sniff, and directory
+   * refusal as read_file — and are written atomically with mode preserved.
+   */
+  function opAppendFile(args: Record<string, unknown>): string {
+    const path = strArg(args, "path");
+    if (path === null) throw new Error("Missing required argument 'path'.");
+    const content = args.content;
+    if (typeof content !== "string") throw new Error("Missing required argument 'content' (string).");
+    const abs = scope(path);
+    const lineWord = (n: number): string => (n === 1 ? "line" : "lines");
+    if (existsSync(abs)) {
+      const file = readTextFileChecked(abs);
+      if (content.length === 0) {
+        return `Appended nothing to ${abs} (empty content — file unchanged).`;
+      }
+      const appended = textToLines(content);
+      const lines = [...file.lines, ...appended];
+      const out = serializeLines(lines, file.eol, true);
+      atomicWrite(abs, out);
+      return (
+        `Appended to ${abs} (added ${appended.length} ${lineWord(appended.length)}; ` +
+        `file now has ${lines.length} lines, ${humanBytes(Buffer.byteLength(out, "utf8"))}).`
+      );
+    }
+    const parent = dirname(abs);
+    if (!existsSync(parent) || !statSync(parent).isDirectory()) {
+      throw new Error(`Parent directory '${parent}' does not exist — create it with create_directory first.`);
+    }
+    const appended = textToLines(content);
+    const out = serializeLines(appended, "\n", true);
+    atomicWrite(abs, out);
+    return (
+      `Appended to ${abs} (file did not exist — created; ${appended.length} ${lineWord(appended.length)}, ` +
+      `${humanBytes(Buffer.byteLength(out, "utf8"))}).`
+    );
+  }
+
   function opCreateDirectory(args: Record<string, unknown>): string {
     const path = strArg(args, "path");
     if (path === null) throw new Error("Missing required argument 'path'.");
@@ -473,6 +571,67 @@ export function createFsEngine(config: ResolvedConfig): FsEngine {
       mkdirSync(abs, { recursive: true });
     }
     return `Created ${abs}.`;
+  }
+
+  /**
+   * Rename or move (the same rename syscall) a file, directory, or symlink.
+   * Never overwrites: the destination must not exist. Both paths go through
+   * the roots guard, so a move can neither read from nor write to outside
+   * the roots. An allowed root itself is refused (moving it would break the
+   * boundary configuration), and a directory cannot move into itself.
+   */
+  function opMove(args: Record<string, unknown>): string {
+    const path = strArg(args, "path");
+    if (path === null) throw new Error("Missing required argument 'path'.");
+    const newPath = strArg(args, "newPath");
+    if (newPath === null) throw new Error("Missing required argument 'newPath'.");
+    const abs = scope(path);
+    const dest = scope(newPath);
+    let st;
+    try {
+      st = lstatSync(abs);
+    } catch {
+      throw new Error(`No such file or directory: '${abs}'.`);
+    }
+    for (const root of roots) {
+      if (root.canonical === abs) {
+        throw new Error(`Refusing to move an allowed root itself (${abs}).`);
+      }
+    }
+    // The destination must NOT exist — move never overwrites. lstat (not
+    // existsSync) so a dangling symlink at the destination still counts as
+    // existing.
+    let destExists = true;
+    try {
+      lstatSync(dest);
+    } catch {
+      destExists = false;
+    }
+    if (destExists) {
+      throw new Error(`Destination already exists: '${dest}' — move never overwrites.`);
+    }
+    const parent = dirname(dest);
+    if (!existsSync(parent) || !statSync(parent).isDirectory()) {
+      throw new Error(
+        `Destination parent directory '${parent}' does not exist — create it with create_directory first.`,
+      );
+    }
+    if (st.isDirectory() && (dest === abs || dest.startsWith(abs.endsWith(sep) ? abs : abs + sep))) {
+      throw new Error(`Refusing to move '${abs}' into itself (the destination is inside it).`);
+    }
+    try {
+      renameSync(abs, dest);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "EXDEV") {
+        throw new Error(
+          `Cross-device move refused (${abs} -> ${dest}): source and destination are on different ` +
+            "volumes. Move within one root, or copy the file and delete the original in two steps.",
+        );
+      }
+      throw e;
+    }
+    const kind = st.isDirectory() ? "directory" : st.isSymbolicLink() ? "symlink" : "file";
+    return `Moved ${kind} ${abs} -> ${dest}.`;
   }
 
   function opDeleteFile(args: Record<string, unknown>): string {
@@ -701,12 +860,18 @@ export function createFsEngine(config: ResolvedConfig): FsEngine {
         return opReadFile(args);
       case "read_directory":
         return opReadDirectory(args);
+      case "stat":
+        return opStat(args);
       case "write_file":
         return opWriteFile(args);
       case "edit_file":
         return opEditFile(args);
+      case "append_file":
+        return opAppendFile(args);
       case "create_directory":
         return opCreateDirectory(args);
+      case "move":
+        return opMove(args);
       case "delete_file":
         return opDeleteFile(args);
       case "delete_directory":

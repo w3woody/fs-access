@@ -44,8 +44,10 @@ fs-access plugin                         dist/mcp/bin.js
   content of each edited region so the model can verify. Line-ending style
   (LF/CRLF) and the trailing-newline state are preserved; writes are atomic
   (temp + rename) with file modes preserved.
-- **The rest of the surface.** `read_directory`, `write_file`,
-  `create_directory`, `delete_file`, `delete_directory`, `grep`
+- **The rest of the surface.** `read_directory`, `stat` (metadata),
+  `write_file`, `append_file` (append without reading first),
+  `create_directory`, `move` (rename/move, never overwrites),
+  `delete_file`, `delete_directory`, `grep`
   (regex, `path:line: content` output), `glob`, and
   `list_allowed_directories` (the boundary report).
 - **Allowed roots are the access boundary.** Every path-bearing argument is
@@ -199,9 +201,12 @@ mid-session is picked up on the next chat).
 |---|---|---|
 | `read_file` | Numbered chunked text reads (`startLine`/`endLine`) | always |
 | `read_directory` | Directory listing (omit path = all roots) | always |
+| `stat` | File/directory metadata (type, size, mode, timestamps) | always |
 | `write_file` | Create/overwrite a whole file (parent must exist) | always |
 | `edit_file` | Line-range edits (replace/insert/delete; multi-edit) | always |
+| `append_file` | Append text to a file's end (creates if missing) | always |
 | `create_directory` | mkdir (recursive by default) | always |
+| `move` | Rename/move a file or directory (never overwrites) | always |
 | `delete_file` | Delete a file | Delete tools toggle |
 | `delete_directory` | Delete a directory (`recursive=true` for non-empty) | Delete tools toggle |
 | `grep` | Regex content search (`path:line: content`) | always |

@@ -50,9 +50,12 @@ export type ToggleKey = "enableDelete";
 export type FsHandler =
   | "read_file"
   | "read_directory"
+  | "stat"
   | "write_file"
   | "edit_file"
+  | "append_file"
   | "create_directory"
+  | "move"
   | "delete_file"
   | "delete_directory"
   | "grep"

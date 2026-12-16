@@ -57,6 +57,19 @@ Omit path to list every allowed root. Paths are scoped to the allowed roots (lis
   },
 
   {
+    name: "stat",
+    description: () =>
+      templateText(`
+Report filesystem metadata for a file or directory: type, size, permissions (mode), and modified/accessed/created timestamps (directories also report their entry count).
+The path is canonicalized before reporting (symlinks resolve to their targets); paths outside the allowed roots are refused.
+`),
+    parameters: {
+      path: z.string().min(1).describe("Path to stat — absolute, or relative to an allowed root."),
+    },
+    handler: "stat",
+  },
+
+  {
     name: "write_file",
     description: () =>
       templateText(`
@@ -104,6 +117,21 @@ Line numbers come from read_file / grep output — read the region first if unsu
   },
 
   {
+    name: "append_file",
+    description: () =>
+      templateText(`
+Append text to the END of a text file — creates the file if it does not exist (the parent directory must exist).
+The appended text follows the same convention as edit_file's newText: a trailing newline is a block terminator, not an extra line; the file's EOL style (LF/CRLF) is re-applied and the file ends with a trailing newline.
+Binary and oversized files are refused (the same guards as read_file). Nothing else in the file is touched — for changes elsewhere use edit_file.
+`),
+    parameters: {
+      path: z.string().min(1).describe("Path to the file — absolute, or relative to an allowed root."),
+      content: z.string().describe("The text to append (an empty string leaves the file unchanged)."),
+    },
+    handler: "append_file",
+  },
+
+  {
     name: "create_directory",
     description: () =>
       templateText(`
@@ -114,6 +142,24 @@ Create a directory. Recursive by default — missing parents are created too.
       recursive: z.boolean().optional().describe("Create missing parents too (default true)."),
     },
     handler: "create_directory",
+  },
+
+  {
+    name: "move",
+    description: () =>
+      templateText(`
+Rename or move a file or directory (the same operation — renaming is moving within one directory).
+Both paths are scoped to the allowed roots. The destination must NOT exist (move never overwrites) and its parent directory must exist (use create_directory first).
+An allowed root itself can never be moved, and a directory cannot be moved into itself.
+`),
+    parameters: {
+      path: z.string().min(1).describe("The file or directory to move — absolute, or relative to an allowed root."),
+      newPath: z
+        .string()
+        .min(1)
+        .describe("Destination path — absolute, or relative to an allowed root. Must not exist."),
+    },
+    handler: "move",
   },
 
   // ── Destructive tools (registered only when the toggle is ON) ───────────

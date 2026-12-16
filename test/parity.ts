@@ -16,7 +16,7 @@
  *   4. pins the stdout-purity invariant (every stdout line is JSON) and the
  *      no-isError contract (an out-of-roots call returns an "Error: …"
  *      string as ORDINARY text content),
- *   5. repeats tools/list with FSA_ENABLE_DELETE=1 — 10 tools over the wire
+ *   5. repeats tools/list with FSA_ENABLE_DELETE=1 — 13 tools over the wire
  *      (enforcement by omission, observed from the client side).
  *
  * Requires a prior `npm run build` (it runs dist/mcp/bin.js). Run:
@@ -96,6 +96,7 @@ function requiredParamNames(spec: ToolSpec): string[] {
 const EXPECTED_JSON_TYPES: Record<string, string> = {
   path: "string",
   content: "string",
+  newPath: "string",
   pattern: "string",
   include: "string",
   startLine: "integer",
@@ -249,8 +250,8 @@ const timeout = setTimeout(() => {
 
     check("server identity", serverName === "fs-access", `got "${serverName}"`);
     check(
-      "advertises exactly the selected tools (8, delete ABSENT)",
-      tools.length === 8 && !tools.some((t) => t.name.startsWith("delete_")),
+      "advertises exactly the selected tools (11, delete ABSENT)",
+      tools.length === 11 && !tools.some((t) => t.name.startsWith("delete_")),
       `got [${tools.map((t) => t.name).join(", ")}]`,
     );
 
@@ -303,7 +304,7 @@ const timeout = setTimeout(() => {
     const delClient = new StdioMcpClient(binPath, { ...env, FSA_ENABLE_DELETE: "1" });
     const { tools: delTools } = await delClient.handshakeAndList();
     check(
-      "FSA_ENABLE_DELETE=1 -> all 10 tools, in TOOL_SPECS order",
+      "FSA_ENABLE_DELETE=1 -> all 13 tools, in TOOL_SPECS order",
       deepEqual(delTools.map((t) => t.name), TOOL_SPECS.map((t) => t.name)),
       `got [${delTools.map((t) => t.name).join(", ")}]`,
     );
