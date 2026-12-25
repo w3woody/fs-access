@@ -18,7 +18,7 @@
  *     chunked reads, multi-chunk paging exhaustiveness, line-range edits
  *     (replace/insert/delete/mixed-multi/bottom-up/overlap-rejected), EOL +
  *     trailing-newline preservation, atomic writes with mode preservation,
-    the global result cap, directory ops, stat/append/move ops, grep/glob filters and caps,
+ *     the global result cap, directory ops, grep/glob filters and caps,
  *     search walks never following symlinks, multibyte truncation, and the
  *     boundary report
  *   - the MCP frontend's env-config adapter (pure)
@@ -118,12 +118,9 @@ function schemaKind(schema: ZodTypeAny): string {
 const EXPECTED_ORDER = [
   "read_file",
   "read_directory",
-  "stat",
   "write_file",
   "edit_file",
-  "append_file",
   "create_directory",
-  "move",
   "delete_file",
   "delete_directory",
   "grep",
@@ -134,12 +131,9 @@ const EXPECTED_ORDER = [
 const EXPECTED_GATED: Record<string, ToggleKey | undefined> = {
   read_file: undefined,
   read_directory: undefined,
-  stat: undefined,
   write_file: undefined,
   edit_file: undefined,
-  append_file: undefined,
   create_directory: undefined,
-  move: undefined,
   delete_file: "enableDelete",
   delete_directory: "enableDelete",
   grep: undefined,
@@ -150,12 +144,9 @@ const EXPECTED_GATED: Record<string, ToggleKey | undefined> = {
 const EXPECTED_PARAM_KEYS: Record<string, string[]> = {
   read_file: ["path", "startLine", "endLine"],
   read_directory: ["path"],
-  stat: ["path"],
   write_file: ["path", "content"],
   edit_file: ["path", "edits"],
-  append_file: ["path", "content"],
   create_directory: ["path", "recursive"],
-  move: ["path", "newPath"],
   delete_file: ["path"],
   delete_directory: ["path", "recursive"],
   grep: ["pattern", "path", "ignoreCase", "include"],
@@ -166,12 +157,9 @@ const EXPECTED_PARAM_KEYS: Record<string, string[]> = {
 const EXPECTED_DESCRIPTION_PHRASES: Record<string, string> = {
   read_file: "Read a text file from the allowed roots",
   read_directory: "List the entries of a directory",
-  stat: "Report filesystem metadata",
   write_file: "Create or overwrite a text file",
   edit_file: "Edit specific line ranges",
-  append_file: "Append text to the END of a text file",
   create_directory: "Create a directory",
-  move: "Rename or move a file or directory",
   delete_file: "Delete a file",
   delete_directory: "Delete a directory",
   grep: "Search file contents",
@@ -199,7 +187,7 @@ function makeConfig(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
   // ── Checks: tool table ─────────────────────────────────────────────────
 
   section("Tool list & order");
-  check("exactly 13 tools", TOOL_SPECS.length === 13, `got ${TOOL_SPECS.length}`);
+  check("exactly 10 tools", TOOL_SPECS.length === 10, `got ${TOOL_SPECS.length}`);
   const actualOrder = TOOL_SPECS.map((t) => t.name);
   check(
     "names in expected registration order",
@@ -224,13 +212,13 @@ function makeConfig(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
   section("selectTools");
   const defaultTools = selectTools(makeConfig());
   check(
-    "delete toggle off -> 11 tools (delete tools ABSENT)",
-    defaultTools.length === 11 && !defaultTools.some((t) => t.name.startsWith("delete_")),
+    "delete toggle off -> 8 tools (delete tools ABSENT)",
+    defaultTools.length === 8 && !defaultTools.some((t) => t.name.startsWith("delete_")),
     `got [${defaultTools.map((t) => t.name).join(", ")}]`,
   );
   const deleteOn = selectTools(makeConfig({ enableDelete: true }));
   check(
-    "delete toggle on -> all 13",
+    "delete toggle on -> all 10",
     deepEqual(deleteOn.map((t) => t.name), EXPECTED_ORDER),
     `got ${deleteOn.length} tools`,
   );
@@ -250,12 +238,9 @@ function makeConfig(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
   const EXPECTED_PARAM_TYPES: Record<string, Record<string, string>> = {
     read_file: { path: "ZodString", startLine: "ZodNumber?", endLine: "ZodNumber?" },
     read_directory: { path: "ZodString?" },
-    stat: { path: "ZodString" },
     write_file: { path: "ZodString", content: "ZodString" },
     edit_file: { path: "ZodString", edits: "ZodArray" },
-    append_file: { path: "ZodString", content: "ZodString" },
     create_directory: { path: "ZodString", recursive: "ZodBoolean?" },
-    move: { path: "ZodString", newPath: "ZodString" },
     delete_file: { path: "ZodString" },
     delete_directory: { path: "ZodString", recursive: "ZodBoolean?" },
     grep: { pattern: "ZodString", path: "ZodString?", ignoreCase: "ZodBoolean?", include: "ZodString?" },
@@ -275,11 +260,13 @@ function makeConfig(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
     const item = (editSpec.parameters["edits"] as unknown as { _def: { type: ZodTypeAny } })._def.type;
     const shape = (item as unknown as { shape: Record<string, ZodTypeAny> }).shape;
     check(
-      "edit_file edits[] items: {startLine: ZodNumber, endLine: ZodNumber?, newText: ZodString}",
-      deepEqual(Object.keys(shape).sort(), ["endLine", "newText", "startLine"]) &&
+      "edit_file edits[] items: {startLine: ZodNumber, endLine: ZodNumber?, newText: ZodString, startText: ZodString?, endText: ZodString?}",
+      deepEqual(Object.keys(shape).sort(), ["endLine", "endText", "newText", "startLine", "startText"]) &&
         schemaKind(shape["startLine"] as ZodTypeAny) === "ZodNumber" &&
         schemaKind(shape["endLine"] as ZodTypeAny) === "ZodNumber?" &&
-        schemaKind(shape["newText"] as ZodTypeAny) === "ZodString",
+        schemaKind(shape["newText"] as ZodTypeAny) === "ZodString" &&
+        schemaKind(shape["startText"] as ZodTypeAny) === "ZodString?" &&
+        schemaKind(shape["endText"] as ZodTypeAny) === "ZodString?",
     );
   }
 
@@ -910,6 +897,88 @@ function makeConfig(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
       );
     }
 
+    {
+      // Anchor verification — the stale-line-number guard.
+      editFixture("anchor1.txt", "alpha\nbeta\ngamma\n");
+      const anchored = await run("edit_file", {
+        path: "anchor1.txt",
+        edits: [{ startLine: 2, newText: "BETA", startText: "beta" }],
+      });
+      check(
+        "edit_file: matching startText anchor applies",
+        anchored.startsWith("Edited") && readFileSync(join(fsRoot, "anchor1.txt"), "utf8") === "alpha\nBETA\ngamma\n",
+        anchored,
+      );
+      const mismatch = await run("edit_file", {
+        path: "anchor1.txt",
+        edits: [{ startLine: 2, newText: "X", startText: "gamma" }],
+      });
+      check(
+        "edit_file: mismatched anchor refuses the call, naming the actual line",
+        mismatch.startsWith("Error:") &&
+          mismatch.includes("Anchor check failed") &&
+          mismatch.includes("no edits were applied") &&
+          mismatch.includes("line 2 is 'BETA'"),
+        mismatch,
+      );
+      check(
+        "edit_file: anchor refusal left the file untouched",
+        readFileSync(join(fsRoot, "anchor1.txt"), "utf8") === "alpha\nBETA\ngamma\n",
+      );
+    }
+    {
+      // Insertion anchors: endText names the line BEFORE the point,
+      // startText the line AFTER it.
+      editFixture("anchor2.txt", "one\ntwo\nthree\n");
+      const out = await run("edit_file", {
+        path: "anchor2.txt",
+        edits: [{ startLine: 3, endLine: 2, newText: "inserted", startText: "three", endText: "two" }],
+      });
+      check(
+        "edit_file: insertion anchors (between endText and startText lines) apply",
+        out.startsWith("Edited") &&
+          readFileSync(join(fsRoot, "anchor2.txt"), "utf8") === "one\ntwo\ninserted\nthree\n",
+        out,
+      );
+    }
+    {
+      // All-or-nothing across edits; trimmed comparison; fail-closed on a
+      // nonexistent line; whitespace-only anchor = not provided.
+      editFixture("anchor3.txt", "a\nb\nc\n");
+      const multi = await run("edit_file", {
+        path: "anchor3.txt",
+        edits: [
+          { startLine: 1, newText: "A", startText: "  a  " }, // trimmed match
+          { startLine: 3, newText: "C", startText: "zzz" }, // mismatch
+        ],
+      });
+      check(
+        "edit_file: one bad anchor refuses the OTHER edits too (all-or-nothing)",
+        multi.startsWith("Error:") &&
+          multi.includes("Anchor check failed") &&
+          readFileSync(join(fsRoot, "anchor3.txt"), "utf8") === "a\nb\nc\n",
+        multi,
+      );
+      const eofAnchor = await run("edit_file", {
+        path: "anchor3.txt",
+        edits: [{ startLine: 4, endLine: 3, newText: "d", startText: "d" }], // append; line 4 doesn't exist yet
+      });
+      check(
+        "edit_file: anchor addressing a nonexistent line fails closed",
+        eofAnchor.startsWith("Error:") && eofAnchor.includes("does not exist"),
+        eofAnchor,
+      );
+      const blankAnchor = await run("edit_file", {
+        path: "anchor3.txt",
+        edits: [{ startLine: 2, newText: "B", startText: "   ", endText: "" }], // whitespace-only = not provided
+      });
+      check(
+        "edit_file: whitespace-only anchors are treated as not provided",
+        blankAnchor.startsWith("Edited") && readFileSync(join(fsRoot, "anchor3.txt"), "utf8") === "a\nB\nc\n",
+        blankAnchor,
+      );
+    }
+
     section("engine: create_directory / delete");
     {
       const out = await run("create_directory", { path: "new/a/b" });
@@ -972,147 +1041,6 @@ function makeConfig(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
         rootTarget.startsWith("Error:") && rootTarget.includes("allowed root itself"),
         rootTarget,
       );
-    }
-
-    section("engine: stat");
-    {
-      const out = await run("stat", { path: "file1.txt" });
-      check(
-        "stat: file metadata (type, size, mode, timestamps)",
-        out.includes("type: file") && out.includes("size:") && out.includes("mode: 0o") && out.includes("modified:"),
-        out,
-      );
-      const dirOut = await run("stat", { path: "src" });
-      check(
-        "stat: directory reports type + entry count",
-        dirOut.includes("type: directory") && dirOut.includes("entries:"),
-        dirOut,
-      );
-      const missing = await run("stat", { path: "nope.txt" });
-      check("stat: missing -> error", missing.startsWith("Error:") && missing.includes("No such file"), missing);
-    }
-
-    section("engine: append_file");
-    {
-      writeFileSync(join(fsRoot, "app1.txt"), "alpha\nbeta\n");
-      const out = await run("append_file", { path: "app1.txt", content: "gamma\n" });
-      check(
-        "append_file: appends lines to an existing file",
-        out.startsWith("Appended") && readFileSync(join(fsRoot, "app1.txt"), "utf8") === "alpha\nbeta\ngamma\n",
-        out,
-      );
-    }
-    {
-      // A file WITHOUT a trailing newline gets the EOL separator it lacked:
-      // "x\ny" + "z\n" -> "x\ny\nz\n" (not "x\nyz\n" — y is a full line).
-      writeFileSync(join(fsRoot, "app2.txt"), "x\ny");
-      await run("append_file", { path: "app2.txt", content: "z\n" });
-      check(
-        "append_file: missing trailing newline gets one",
-        readFileSync(join(fsRoot, "app2.txt"), "utf8") === "x\ny\nz\n",
-      );
-    }
-    {
-      writeFileSync(join(fsRoot, "app3.txt"), "one\r\ntwo\r\n");
-      await run("append_file", { path: "app3.txt", content: "three\r\n" });
-      check(
-        "append_file: CRLF style preserved",
-        readFileSync(join(fsRoot, "app3.txt")).toString("utf8") === "one\r\ntwo\r\nthree\r\n",
-      );
-    }
-    {
-      const out = await run("append_file", { path: "app-new.txt", content: "fresh\n" });
-      check(
-        "append_file: creates a missing file",
-        out.startsWith("Appended") && readFileSync(join(fsRoot, "app-new.txt"), "utf8") === "fresh\n",
-        out,
-      );
-      const noParent = await run("append_file", { path: "nodir/x.txt", content: "x" });
-      check(
-        "append_file: missing parent -> error naming create_directory",
-        noParent.startsWith("Error:") && noParent.includes("create_directory first"),
-        noParent,
-      );
-    }
-    {
-      const dirTarget = await run("append_file", { path: "src", content: "x" });
-      check(
-        "append_file: directory refused",
-        dirTarget.startsWith("Error:") && dirTarget.includes("is a directory"),
-        dirTarget,
-      );
-      const binTarget = await run("append_file", { path: "bin.dat", content: "x" });
-      check("append_file: binary refused", binTarget.startsWith("Error:") && binTarget.includes("binary"), binTarget);
-      const empty = await run("append_file", { path: "app1.txt", content: "" });
-      check(
-        "append_file: empty content -> unchanged",
-        empty.includes("unchanged") && readFileSync(join(fsRoot, "app1.txt"), "utf8") === "alpha\nbeta\ngamma\n",
-        empty,
-      );
-    }
-
-    section("engine: move (rename / move)");
-    {
-      writeFileSync(join(fsRoot, "move-me.txt"), "payload\n");
-      const out = await run("move", { path: "move-me.txt", newPath: "moved.txt" });
-      check(
-        "move: rename within the root",
-        out.startsWith("Moved file") &&
-          readFileSync(join(fsRoot, "moved.txt"), "utf8") === "payload\n" &&
-          !existsSync(join(fsRoot, "move-me.txt")),
-        out,
-      );
-    }
-    {
-      mkdirSync(join(fsRoot, "move-dir"), { recursive: true });
-      writeFileSync(join(fsRoot, "move-dir", "inner.txt"), "in\n");
-      const out = await run("move", { path: "move-dir", newPath: "src/moved-dir" });
-      check(
-        "move: directory moves with its contents",
-        out.startsWith("Moved directory") &&
-          readFileSync(join(fsRoot, "src", "moved-dir", "inner.txt"), "utf8") === "in\n" &&
-          !existsSync(join(fsRoot, "move-dir")),
-        out,
-      );
-    }
-    {
-      writeFileSync(join(fsRoot, "keep.txt"), "keep\n");
-      writeFileSync(join(fsRoot, "taken.txt"), "taken\n");
-      const out = await run("move", { path: "keep.txt", newPath: "taken.txt" });
-      check(
-        "move: existing destination refused (never overwrites)",
-        out.startsWith("Error:") &&
-          out.includes("already exists") &&
-          readFileSync(join(fsRoot, "keep.txt"), "utf8") === "keep\n" &&
-          readFileSync(join(fsRoot, "taken.txt"), "utf8") === "taken\n",
-        out,
-      );
-      const escaped = await run("move", { path: "keep.txt", newPath: "../escaped.txt" });
-      check(
-        "move: destination outside the roots refused",
-        escaped.startsWith("Error:") && escaped.includes("outside the allowed roots"),
-        escaped,
-      );
-      const noParent = await run("move", { path: "keep.txt", newPath: "nodir/x.txt" });
-      check(
-        "move: missing destination parent -> error naming create_directory",
-        noParent.startsWith("Error:") && noParent.includes("create_directory first"),
-        noParent,
-      );
-      const rootTarget = await run("move", { path: ".", newPath: "moved-root" });
-      check(
-        "move: refuses to move an allowed root itself",
-        rootTarget.startsWith("Error:") && rootTarget.includes("allowed root itself"),
-        rootTarget,
-      );
-      const selfTarget = await run("move", { path: "src", newPath: "src/inside" });
-      check(
-        "move: refuses to move a directory into itself",
-        selfTarget.startsWith("Error:") && selfTarget.includes("into itself"),
-        selfTarget,
-      );
-      const missing = await run("move", { path: "ghost.txt", newPath: "anywhere.txt" });
-      check("move: missing source -> error", missing.startsWith("Error:") && missing.includes("No such file"), missing);
     }
 
     section("engine: grep / glob");

@@ -38,9 +38,13 @@ Exits 0 on success. What it pins:
   (single-line/range replace, insert-before-line — first and mid-file,
   append-after-last-line, delete, mixed insert+replace+delete multi-edit,
   whole-file replace, single-line empty-newText delete, multi-edit
-  bottom-up, overlap + out-of-range + double-insertion refusals, CRLF and
-  trailing-newline preservation, newText terminator semantics, verification
-  output); write_file (create/overwrite/missing-parent/mode preservation/
+  bottom-up, overlap + out-of-range + double-insertion refusals, anchor
+  verification (matching anchors apply; mismatch refuses all-or-nothing and
+  names the actual line; trimmed comparison; anchor on a nonexistent line
+  fails closed; whitespace-only anchor = not provided; insertion anchors
+  bracket the point), CRLF and trailing-newline preservation, newText
+  terminator semantics, verification output); write_file
+  (create/overwrite/missing-parent/mode preservation/
   in-root symlink resolving to the canonical target); create_directory;
   delete_file/delete_directory (including the symlink-not-followed
   recursive-delete security pin and the refuse-to-delete-a-root pin);
@@ -80,7 +84,7 @@ config, so interpolation parity is proven too), and input schemas (property
 keys, JSON types, required lists). It also pins, over the wire: the
 stdout-purity invariant (every stdout line parses as JSON-RPC), the
 no-`isError` contract (an out-of-roots call returns an `Error: …` string as
-ordinary text content), and delete gating (11 tools by default, 13 with
+ordinary text content), and delete gating (8 tools by default, 10 with
 `FSA_ENABLE_DELETE=1` — enforcement by omission, observed client-side).
 
 A parity failure means a frontend-side change leaked past the core — see the
@@ -140,10 +144,10 @@ FSA_ALLOWED_ROOTS="/path/to/scratch" FSA_DEBUG=1 node dist/mcp/bin.js
 ```
 
 - [ ] stderr shows the config dump + tool list (delete tools absent).
-- [ ] An MCP client (Inspector/Goose) lists the 11 core tools; a read call
+- [ ] An MCP client (Inspector/Goose) lists the 8 core tools; a read call
       returns text content; an out-of-roots path returns an `Error: …`
       string as ORDINARY content (no `isError`).
-- [ ] `FSA_ENABLE_DELETE=1` → 13 tools.
+- [ ] `FSA_ENABLE_DELETE=1` → 10 tools.
 
 ## Parity invariant
 

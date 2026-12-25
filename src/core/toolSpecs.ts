@@ -57,19 +57,6 @@ Omit path to list every allowed root. Paths are scoped to the allowed roots (lis
   },
 
   {
-    name: "stat",
-    description: () =>
-      templateText(`
-Report filesystem metadata for a file or directory: type, size, permissions (mode), and modified/accessed/created timestamps (directories also report their entry count).
-The path is canonicalized before reporting (symlinks resolve to their targets); paths outside the allowed roots are refused.
-`),
-    parameters: {
-      path: z.string().min(1).describe("Path to stat — absolute, or relative to an allowed root."),
-    },
-    handler: "stat",
-  },
-
-  {
     name: "write_file",
     description: () =>
       templateText(`
@@ -94,6 +81,7 @@ Each edit replaces lines startLine–endLine (1-based, INCLUSIVE; endLine defaul
   insert before a line: {startLine: 10, endLine: 9, newText: "..."} (endLine = startLine - 1)
   delete a range: {startLine: 10, endLine: 12, newText: ""}
 Line numbers come from read_file / grep output — read the region first if unsure. Multiple non-overlapping edits are applied bottom-up in one call. The file's line-ending style (LF/CRLF) and trailing newline are preserved; the result reports the new content of each edited region so you can verify.
+Anchors guard against stale line numbers: each edit may declare startText/endText — the expected content (compared trimmed) of line startLine/endLine. All anchors are verified BEFORE any edit is applied; a mismatch refuses the whole call and names the actual line content. For an insertion, endText is the line BEFORE the point and startText the line AFTER it.
 `),
     parameters: {
       path: z.string().min(1).describe("Path to the file — absolute, or relative to an allowed root."),
@@ -108,27 +96,20 @@ Line numbers come from read_file / grep output — read the region first if unsu
               .optional()
               .describe("Last line of the range (inclusive). Defaults to startLine. Use startLine - 1 to insert before line startLine."),
             newText: z.string().describe("Replacement lines (a trailing newline is optional). Empty string deletes the range."),
+            startText: z
+              .string()
+              .optional()
+              .describe("Optional anchor: the expected content of line startLine (compared trimmed; empty/whitespace-only = not provided). Verified BEFORE any edit is applied — a mismatch refuses the whole call, naming the actual line content. The guard against stale line numbers."),
+            endText: z
+              .string()
+              .optional()
+              .describe("Optional anchor: the expected content of line endLine (compared trimmed; empty/whitespace-only = not provided). For an insertion (endLine = startLine - 1), this is the line BEFORE the insertion point. Same all-or-nothing verification as startText."),
           }),
         )
         .min(1)
         .describe("One or more non-overlapping edits, in any order."),
     },
     handler: "edit_file",
-  },
-
-  {
-    name: "append_file",
-    description: () =>
-      templateText(`
-Append text to the END of a text file — creates the file if it does not exist (the parent directory must exist).
-The appended text follows the same convention as edit_file's newText: a trailing newline is a block terminator, not an extra line; the file's EOL style (LF/CRLF) is re-applied and the file ends with a trailing newline.
-Binary and oversized files are refused (the same guards as read_file). Nothing else in the file is touched — for changes elsewhere use edit_file.
-`),
-    parameters: {
-      path: z.string().min(1).describe("Path to the file — absolute, or relative to an allowed root."),
-      content: z.string().describe("The text to append (an empty string leaves the file unchanged)."),
-    },
-    handler: "append_file",
   },
 
   {
@@ -142,24 +123,6 @@ Create a directory. Recursive by default — missing parents are created too.
       recursive: z.boolean().optional().describe("Create missing parents too (default true)."),
     },
     handler: "create_directory",
-  },
-
-  {
-    name: "move",
-    description: () =>
-      templateText(`
-Rename or move a file or directory (the same operation — renaming is moving within one directory).
-Both paths are scoped to the allowed roots. The destination must NOT exist (move never overwrites) and its parent directory must exist (use create_directory first).
-An allowed root itself can never be moved, and a directory cannot be moved into itself.
-`),
-    parameters: {
-      path: z.string().min(1).describe("The file or directory to move — absolute, or relative to an allowed root."),
-      newPath: z
-        .string()
-        .min(1)
-        .describe("Destination path — absolute, or relative to an allowed root. Must not exist."),
-    },
-    handler: "move",
   },
 
   // ── Destructive tools (registered only when the toggle is ON) ───────────

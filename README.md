@@ -43,11 +43,12 @@ fs-access plugin                         dist/mcp/bin.js
   edits never invalidate later line numbers). The result echoes the new
   content of each edited region so the model can verify. Line-ending style
   (LF/CRLF) and the trailing-newline state are preserved; writes are atomic
-  (temp + rename) with file modes preserved.
-- **The rest of the surface.** `read_directory`, `stat` (metadata),
-  `write_file`, `append_file` (append without reading first),
-  `create_directory`, `move` (rename/move, never overwrites),
-  `delete_file`, `delete_directory`, `grep`
+  (temp + rename) with file modes preserved. Each edit may also declare
+  `startText`/`endText` anchors — the expected content of the addressed
+  lines, verified all-or-nothing before any edit is applied (the guard
+  against stale line numbers).
+- **The rest of the surface.** `read_directory`, `write_file`,
+  `create_directory`, `delete_file`, `delete_directory`, `grep`
   (regex, `path:line: content` output), `glob`, and
   `list_allowed_directories` (the boundary report).
 - **Allowed roots are the access boundary.** Every path-bearing argument is
@@ -124,6 +125,13 @@ Then in LM Studio:
   - insert before a line: `{startLine: 10, endLine: 9, newText: "..."}`
     (`endLine = startLine - 1` is the empty range "before line 10")
   - delete a range: `{startLine: 10, endLine: 12, newText: ""}`
+- Each edit may also declare **anchors** — `startText` / `endText`: the
+  expected content of line `startLine` / `endLine` (compared trimmed;
+  empty = not provided). When provided, every anchor is verified BEFORE
+  any edit is applied; a mismatch refuses the whole call and reports the
+  actual line content — the guard against stale line numbers. For an
+  insertion, `endText` names the line before the point and `startText`
+  the line after it.
 - A `newText` trailing newline is a block terminator, not an extra line
   (`"x\n"` is one line; `"x\n\n"` is two).
 - After an edit, line numbers shift — the result reports the new total and
@@ -201,12 +209,9 @@ mid-session is picked up on the next chat).
 |---|---|---|
 | `read_file` | Numbered chunked text reads (`startLine`/`endLine`) | always |
 | `read_directory` | Directory listing (omit path = all roots) | always |
-| `stat` | File/directory metadata (type, size, mode, timestamps) | always |
 | `write_file` | Create/overwrite a whole file (parent must exist) | always |
-| `edit_file` | Line-range edits (replace/insert/delete; multi-edit) | always |
-| `append_file` | Append text to a file's end (creates if missing) | always |
+| `edit_file` | Line-range edits (replace/insert/delete; multi-edit; anchors) | always |
 | `create_directory` | mkdir (recursive by default) | always |
-| `move` | Rename/move a file or directory (never overwrites) | always |
 | `delete_file` | Delete a file | Delete tools toggle |
 | `delete_directory` | Delete a directory (`recursive=true` for non-empty) | Delete tools toggle |
 | `grep` | Regex content search (`path:line: content`) | always |
